@@ -16,6 +16,7 @@ const {SAMPLE} = require('../configs/history.config');
 const WHERE = 'Worker';
 
 let previousStatus;
+let pendingConfirmation;
 let isClearingLogFiles = false;
 let isPenguining = false;
 
@@ -50,47 +51,21 @@ async function graphDelivery(type) {
 }
 
 /////////////////////////////
-let currentPing = 1;
 async function penguin() {
     if (isPenguining) {
         console.warn('penguin() is already running!');
         return;
     }
-    const now = new Date();
+    const observedAt = new Date();
     if (watcher.SKIP_TIME.some(({HOUR, MINUTE}) =>
-        now.getHours() === HOUR && now.getMinutes() === MINUTE)) {
+        observedAt.getHours() === HOUR && observedAt.getMinutes() === MINUTE)) {
         console.trace('penguin() -=> skip by SKIP_TIME!');
         return;
     }
     isPenguining = true;
     try {
         const isAvailable = await ping.getAvailability();
-
-        console.trace('Current status -> ' + (isAvailable ? 'on' : 'off'));
-
-        const previous = await checkPreviousStatus();
-
-        if (previous === undefined) {
-            previousStatus = isAvailable;
-            await mongo.createHistory(isAvailable)
-            console.trace('Sent to db!');
-        } else if (isAvailable !== previous) {
-            if (currentPing < watcher.PINGS_TO_APPROVE) {
-                ++currentPing;
-                console.trace(`penguin() -=> skip by PINGS_TO_APPROVE[${currentPing}/${watcher.PINGS_TO_APPROVE}]!`);
-                return;
-            }
-            currentPing = 1;
-            previousStatus = isAvailable;
-            console.trace('Notifying...');
-            await telegram.service.notifyAboutStatus(isAvailable);
-            console.trace('Notified!');
-            await mongo.createHistory(isAvailable, time.approveAgo(now));
-            console.trace('Sent to db!');
-        } else if (currentPing > 1) {
-            console.trace('Previous state was established!');
-            currentPing = 1;
-        }
+        await handleAvailabilitySample(isAvailable, observedAt);
     } catch (err) {
         await notifications.sendAlert(`penguin() -=> ${err}`, WHERE);
     } finally {
@@ -98,15 +73,52 @@ async function penguin() {
     }
 }
 
-async function checkPreviousStatus() {
-    let status;
-    if (previousStatus === undefined) {
-        const obj = await mongo.getLastHistory();
-        status = obj?.isAvailable;
-    } else {
-        status = previousStatus;
+async function handleAvailabilitySample(isAvailable, observedAt) {
+    console.trace('Current status -> ' + (isAvailable ? 'on' : 'off'));
+
+    let previous = previousStatus;
+    if (previous === undefined) {
+        try {
+            previous = (await mongo.getLastHistory())?.isAvailable;
+        } catch (err) {
+            pendingConfirmation = undefined;
+            throw err;
+        }
     }
-    return status;
+
+    if (previous === undefined) {
+        pendingConfirmation = undefined;
+        previousStatus = isAvailable;
+        await mongo.createHistory(isAvailable);
+        console.trace('Sent to db!');
+        return;
+    }
+
+    if (isAvailable === previous) {
+        if (pendingConfirmation) {
+            console.trace('Previous state was established!');
+            pendingConfirmation = undefined;
+        }
+        return;
+    }
+
+    if (pendingConfirmation?.isAvailable === isAvailable) {
+        pendingConfirmation.count += 1;
+    } else {
+        pendingConfirmation = {isAvailable, count: 1};
+    }
+    if (pendingConfirmation.count < watcher.PINGS_TO_APPROVE) {
+        console.trace(`Waiting for confirmation [${pendingConfirmation.count}/${watcher.PINGS_TO_APPROVE}]`);
+        return;
+    }
+
+    pendingConfirmation = undefined;
+    previousStatus = isAvailable;
+    console.trace('Notifying...');
+    await telegram.service.notifyAboutStatus(isAvailable);
+    console.trace('Notified!');
+    await mongo.createHistory(isAvailable, time.approveAgo(observedAt));
+    console.trace('Sent to db!');
 }
 
 ///////////////////////////////////
