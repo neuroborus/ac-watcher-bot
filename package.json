@@ -10,9 +10,7 @@
   "author": "neuroborus",
   "license": "ISC",
   "dependencies": {
-    "@telegraf/session": "^2.0.0-beta.7",
     "dotenv": "^16.4.5",
-    "mongodb": "^6.8.0",
     "mongoose": "^8.4.4",
     "node-cron": "^3.0.3",
     "ping": "^0.4.4",
@@ -25,5 +23,9 @@
     "@eslint/js": "^9.6.0",
     "eslint": "^9.6.0",
     "globals": "^15.8.0"
+  },
+  "optionalDependencies": {
+    "@aws-sdk/credential-providers": "3.609.0",
+    "socks": "2.8.3"
   }
 }
