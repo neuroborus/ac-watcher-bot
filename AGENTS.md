@@ -17,7 +17,7 @@ the configured schedule cycle, and generate week and month graphs. See the
 | [`src/services/history/`](src/services/history/) | Prediction, graph data and child-process rendering |
 | [`src/tools/`](src/tools/) | Time, messages, logs and local file paths |
 | [`scripts/`](scripts/) | Manual maintenance scripts |
-| [`Dockerfile`](Dockerfile), [Oracle workflow](.github/workflows/deploy-oracle.yml) | Node.js 20 Alpine container and deployment |
+| [`Dockerfile`](Dockerfile), [Oracle workflow](.github/workflows/deploy-oracle.yml) | Node.js 24 Alpine container and deployment |
 
 ## Working in this repo
 

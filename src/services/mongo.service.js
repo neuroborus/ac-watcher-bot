@@ -62,7 +62,7 @@ async function setGroupMessage(groupId, messageId) {
         {groupId},
         {messageId},
         {
-            new: true, // Always returning updated work experiences.
+            returnDocument: 'after',
             upsert: true, // By setting this true, it will create if it doesn't exist
             projection: {_id: 0, __v: 0}, // without return _id and __v
         }).lean();

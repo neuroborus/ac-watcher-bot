@@ -21,7 +21,8 @@ location or imports.
   process so their rendering allocations stay out of the parent process.
 - Use the existing service entry points for their callers. Use direct imports
   within a service when its public entry point would create a cycle.
-- Preserve the CommonJS application layout and Node.js 20 Alpine container.
+- Preserve the CommonJS application layout and target the Node.js Alpine
+  runtime defined in the [Dockerfile](../../../Dockerfile).
   Use an existing module where its callers already share the contract. Extract
   a module when there is a distinct responsibility or a real shared consumer.
 
