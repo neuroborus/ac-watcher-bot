@@ -1,6 +1,4 @@
 const fs = require('node:fs/promises');
-const vegaLite = require('vega-lite');
-const vega = require('vega');
 const sharp = require('sharp');
 sharp.cache({items: 0, memory: 0, files: 0});
 
@@ -86,7 +84,8 @@ function createSpec(url, type) {
     }
 }
 
-function createView(dataUrl, type) {
+async function createView(dataUrl, type) {
+    const [vegaLite, vega] = await Promise.all([import('vega-lite'), import('vega')]);
     const preSpec = createSpec(dataUrl, type);
     const spec = vegaLite.compile(preSpec).spec;
     return new vega.View(vega.parse(spec), {renderer: 'none'});
@@ -94,7 +93,8 @@ function createView(dataUrl, type) {
 
 // Returns PNG graph path
 async function plot(dataPath, type) {
-    const image = await createView(filesystem.pathToUrl(dataPath), type).toSVG();
+    const view = await createView(filesystem.pathToUrl(dataPath), type);
+    const image = await view.toSVG();
     const pathSvg = filesystem.getGraphPath(type, 'svg');
     await fs.writeFile(pathSvg, image);
 

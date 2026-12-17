@@ -12,6 +12,26 @@ Provides ability to set up notifications about it in different ways.
 ![](./docs/august.jpg)
 ![](./docs/week.jpg)
 
+## Runtime requirements
+
+- Use Node.js 24 or later for local runs. The Docker image uses Node.js 24 Alpine.
+- If `IS_MONGO_CONNECTED=true`, use a MongoDB server supported by Mongoose 9.
+  Its compatibility matrix lists MongoDB 6.x through 9.x. The underlying
+  MongoDB driver requires server 4.4 or newer. [Mongoose compatibility](https://mongoosejs.com/docs/compatibility.html) · [MongoDB driver server support](https://www.mongodb.com/docs/drivers/node/current/reference/upgrade/#version-76-server-release-support-changes)
+
+### MongoDB Atlas with AWS IAM
+
+If `MONGO_URL` contains inline AWS credentials, move them to an AWS SDK
+credential source available to the running bot before upgrading. For example,
+provide `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the process environment,
+plus `AWS_SESSION_TOKEN` when using temporary credentials. Set
+`authMechanism=MONGODB-AWS` in `MONGO_URL` and omit the AWS username, password,
+and session token from the URI. [MongoDB driver upgrade guide](https://www.mongodb.com/docs/drivers/node/current/reference/upgrade/#version-70-breaking-changes) · [AWS IAM authentication](https://www.mongodb.com/docs/drivers/node/current/security/authentication/aws-iam/)
+
+The [Oracle workflow](.github/workflows/deploy-oracle.yml) supplies `MONGO_URL`
+to the container. For AWS IAM deployments, provision the chosen credential
+source separately in the running container.
+
 # Basic Features:
 
 ## Tracking power `outages` or `reinstatement`:
