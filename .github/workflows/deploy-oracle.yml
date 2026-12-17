@@ -16,7 +16,7 @@ jobs:
       host: ${{ vars.ORACLE_HOST }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
 
       - name: Set up environment variables
         env:
@@ -39,33 +39,35 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           MONGO_URL: ${{ secrets.MONGO_URL }}
         run: |
-          echo "TG_ADMIN_ID=$TG_ADMIN_ID" >> .env
-          echo "TG_CHANNEL_ID=$TG_CHANNEL_ID" >> .env
-          echo "TG_GROUPS_IDS=$TG_GROUPS_IDS" >> .env
-          echo "TG_USERS_IDS=$TG_USERS_IDS" >> .env
-          echo "IS_NOTIFY_ADMIN=$IS_NOTIFY_ADMIN" >> .env
-          echo "IS_ADMIN_NOTIFY_WITH_SOUND=$IS_ADMIN_NOTIFY_WITH_SOUND" >> .env
-          echo "IS_CHANNEL_NOTIFY_WITH_SOUND=$IS_CHANNEL_NOTIFY_WITH_SOUND" >> .env
-          echo "IS_USERS_NOTIFY_WITH_SOUND=$IS_USERS_NOTIFY_WITH_SOUND" >> .env
-          echo "IS_GROUPS_NOTIFY_WITH_SOUND=$IS_GROUPS_NOTIFY_WITH_SOUND" >> .env
-          echo "IS_PIN_STATUS_IN_GROUPS=$IS_PIN_STATUS_IN_GROUPS" >> .env
-          echo "IS_MONGO_CONNECTED=$IS_MONGO_CONNECTED" >> .env
-          echo "TZ=$TZ" >> .env
-          echo "SCHEDULE_REPEATABLE_WEEKS=$SCHEDULE_REPEATABLE_WEEKS" >> .env
-          echo "IS_PREDICTION=$IS_PREDICTION" >> .env
-          echo "MONGO_URL=$MONGO_URL" >> .env
-          echo "PINGING_HOST=$PINGING_HOST" >> .env
-          echo "TELEGRAM_BOT_TOKEN=$TELEGRAM_BOT_TOKEN" >> .env
-          echo "MONGO_URL=$MONGO_URL" >> .env
-          echo "ORACLE_HOST=$ORACLE_HOST" >> .env
-          echo "ORACLE_SSH=$ORACLE_SSH" >> .env
+          {
+            echo "TG_ADMIN_ID=$TG_ADMIN_ID"
+            echo "TG_CHANNEL_ID=$TG_CHANNEL_ID"
+            echo "TG_GROUPS_IDS=$TG_GROUPS_IDS"
+            echo "TG_USERS_IDS=$TG_USERS_IDS"
+            echo "IS_NOTIFY_ADMIN=$IS_NOTIFY_ADMIN"
+            echo "IS_ADMIN_NOTIFY_WITH_SOUND=$IS_ADMIN_NOTIFY_WITH_SOUND"
+            echo "IS_CHANNEL_NOTIFY_WITH_SOUND=$IS_CHANNEL_NOTIFY_WITH_SOUND"
+            echo "IS_USERS_NOTIFY_WITH_SOUND=$IS_USERS_NOTIFY_WITH_SOUND"
+            echo "IS_GROUPS_NOTIFY_WITH_SOUND=$IS_GROUPS_NOTIFY_WITH_SOUND"
+            echo "IS_PIN_STATUS_IN_GROUPS=$IS_PIN_STATUS_IN_GROUPS"
+            echo "IS_MONGO_CONNECTED=$IS_MONGO_CONNECTED"
+            echo "TZ=$TZ"
+            echo "SCHEDULE_REPEATABLE_WEEKS=$SCHEDULE_REPEATABLE_WEEKS"
+            echo "IS_PREDICTION=$IS_PREDICTION"
+            echo "MONGO_URL=$MONGO_URL"
+            echo "PINGING_HOST=$PINGING_HOST"
+            echo "TELEGRAM_BOT_TOKEN=$TELEGRAM_BOT_TOKEN"
+            echo "MONGO_URL=$MONGO_URL"
+            echo "ORACLE_HOST=$ORACLE_HOST"
+            echo "ORACLE_SSH=$ORACLE_SSH"
+          } >> .env
       - name: Enable buildx
         run: |
           sudo docker buildx create --use
 
       - name: Build docker
         run: |
-          sudo docker buildx build -t ${{ env.name }}-${{ env.stamp }} --platform linux/amd64 --output type=docker .
+          sudo docker buildx build -t "${name}-${stamp}" --platform linux/amd64 --output type=docker .
       #  --platform linux/amd64,linux/arm64,linux/arm/v8
 
       - name: Show images
@@ -74,23 +76,25 @@ jobs:
 
       - name: Save image
         run: |
-          docker save -o ${{ env.name }}-${{ env.stamp }}.tar ${{ env.name }}-${{ env.stamp }}
+          docker save -o "${name}-${stamp}.tar" "${name}-${stamp}"
 
       - name: Save secret key
+        env:
+          ORACLE_SSH: ${{ secrets.ORACLE_SSH }}
         run: |
-          echo "${{ secrets.ORACLE_SSH }}" > ${key}
-          sudo chmod 600 ${key}
+          printf '%s\n' "$ORACLE_SSH" > "$key"
+          sudo chmod 600 "$key"
 
       - name: Copy image
         run: |
-          scp -i ${key} -o "StrictHostKeyChecking no" ${{ env.name }}-${{ env.stamp }}.tar ${{ env.host }}:~/${{ env.name }}-${{ env.stamp }}.tar
+          scp -i "$key" -o "StrictHostKeyChecking no" "${name}-${stamp}.tar" "${host}:~/${name}-${stamp}.tar"
 
       - name: Start image
         env:
           DEPLOY_NAME: ${{ env.name }}
           DEPLOY_STAMP: ${{ env.stamp }}
         run: |
-          ssh -i ${key} -o "StrictHostKeyChecking no" ${{ env.host }} \
+          ssh -i "$key" -o "StrictHostKeyChecking no" "$host" \
             "DEPLOY_NAME='${DEPLOY_NAME}' DEPLOY_STAMP='${DEPLOY_STAMP}' bash -s" <<'EOF'
           set -euo pipefail
 
