@@ -34,8 +34,9 @@ async function request(server, {method = 'POST', path = '/v1/heartbeat',
     return response;
 }
 
-test('Heartbeat HTTP contract rejects invalid requests and accepts only after activation', async (t) => {
+test('Heartbeat HTTP contract logs endpoint responses and accepts only after activation', async (t) => {
     let server;
+    const debug = t.mock.method(console, 'debug', () => {});
     t.mock.method(http.Server.prototype, 'listen', function (port, host) {
         assert.equal(port, 3033);
         assert.equal(host, '0.0.0.0');
@@ -45,11 +46,19 @@ test('Heartbeat HTTP contract rejects invalid requests and accepts only after ac
     });
     const listener = await listenForHeartbeats(authDigest);
 
-    assert.match(await request(server), /^HTTP\/1\.1 503 /);
+    async function requestWithExpectedLog(expectedLog, options) {
+        const before = debug.mock.callCount();
+        const response = await request(server, options);
+        assert.deepEqual(debug.mock.calls.slice(before).map(({arguments: args}) => args),
+            expectedLog === undefined ? [] : [[expectedLog]]);
+        return response;
+    }
+
+    assert.match(await requestWithExpectedLog('POST /v1/heartbeat 503'), /^HTTP\/1\.1 503 /);
     const record = t.mock.fn();
     listener.activate(record);
-    assert.match(await request(server, {path: '/missing', method: 'GET'}), /^HTTP\/1\.1 404 /);
-    const otherMethod = await request(server, {method: 'GET', headers: []});
+    assert.match(await requestWithExpectedLog(undefined, {path: '/missing', method: 'GET'}), /^HTTP\/1\.1 404 /);
+    const otherMethod = await requestWithExpectedLog('GET /v1/heartbeat 405', {method: 'GET', headers: []});
     assert.match(otherMethod, /^HTTP\/1\.1 405 /);
     assert.match(otherMethod, /^Allow: POST\r$/im);
 
@@ -57,26 +66,30 @@ test('Heartbeat HTTP contract rejects invalid requests and accepts only after ac
         ['Bearer  synthetic_token-01'], ['Bearer\tsynthetic_token-01'], ['Bearer'],
         ['Bearer synthetic_token-01='], ['Bearer synthetic/token+01'], ['Bearer other'],
         [`${authorization}, ${authorization}`]]) {
-        const response = await request(server, {headers: fields.map((field) => `Authorization: ${field}`)});
+        const response = await requestWithExpectedLog('POST /v1/heartbeat 401', {
+            headers: fields.map((field) => `Authorization: ${field}`),
+        });
         assert.match(response, /^HTTP\/1\.1 401 /);
         assert.match(response, /^WWW-Authenticate: Bearer\r$/im);
     }
 
     const authHeader = `Authorization: ${authorization}`;
-    const lateDuplicate = await request(server, {
+    const lateDuplicate = await requestWithExpectedLog('POST /v1/heartbeat 401', {
         headers: [authHeader, ...Array(2000).fill('X: v'), authHeader],
     });
     assert.match(lateDuplicate, /^HTTP\/1\.1 401 /);
     assert.match(lateDuplicate, /^WWW-Authenticate: Bearer\r$/im);
     assert.equal(record.mock.callCount(), 0);
 
-    const success = await request(server, {path: '/v1/heartbeat?time=0', body: '{"time":0}'});
+    const success = await requestWithExpectedLog('POST /v1/heartbeat 204', {
+        path: '/v1/heartbeat?time=0', body: '{"time":0}',
+    });
     assert.match(success, /^HTTP\/1\.1 204 /);
     assert.equal(success.split('\r\n\r\n')[1], '');
     assert.deepEqual(record.mock.calls.map(({arguments: args}) => args), [[]]);
 
     listener.activate();
-    const diagnostic = await request(server);
+    const diagnostic = await requestWithExpectedLog('POST /v1/heartbeat 200');
     assert.match(diagnostic, /^HTTP\/1\.1 200 /);
     assert.match(diagnostic.slice(diagnostic.indexOf('\r\n\r\n') + 4), /^(?:0\r\n\r\n)?$/);
     assert.equal(record.mock.callCount(), 1);

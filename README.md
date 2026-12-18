@@ -63,6 +63,9 @@ keeps ping-only operation. Supplying the digest also enables the heartbeat
 endpoint for diagnostics. Success returns an empty `200` and leaves status
 and history untouched. The ICMP probe continues to supply availability.
 
+In both modes, the application writes a DEBUG record for each request to the
+heartbeat endpoint, with the method, fixed path, and HTTP response status.
+
 ### Oracle rollout
 
 Before upgrading an installation that should keep outbound ICMP, set the
@@ -76,14 +79,13 @@ Use the existing host HTTPS proxy or provision one before rollout. Verify
 that remote clients reach the endpoint over HTTPS through the proxy and
 cannot reach the plaintext backend directly. The proxy must forward
 Authorization unchanged and reject duplicate Authorization fields or preserve
-them so the bot can reject them. In either mode, verify the existing proxy
-access log records timestamp, query-free path, and status and excludes
-Authorization, token, digest, and body.
+them so the bot can reject them.
 
 To validate traffic before switching modes, keep `WATCH_MODE=icmp`, set the
-digest secret, and verify a continuous series of `200` entries at the
-30-second client interval. After switching to `WATCH_MODE=heartbeat`, verify
-`204` responses and presence sampling on the minute boundaries.
+digest secret, and check the application's DEBUG records for
+`POST /v1/heartbeat 200` every 30 seconds. After switching to
+`WATCH_MODE=heartbeat`, check for `POST /v1/heartbeat 204` at the same
+interval and verify presence sampling on the minute boundaries.
 
 # Basic Features:
 
