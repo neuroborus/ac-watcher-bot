@@ -1,10 +1,20 @@
-name: AC_WATCHER_ORACLE
+name: AC_WATCHER_ORACLE_DEPLOY
 
 on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
+  workflow_call:
+    secrets:
+      WATCH_MODE:
+        required: false
+      HEARTBEAT_AUTH_SHA256:
+        required: false
+      PINGING_HOST:
+        required: false
+      TELEGRAM_BOT_TOKEN:
+        required: false
+      MONGO_URL:
+        required: false
+      ORACLE_SSH:
+        required: false
 
 jobs:
   test-and-build:
@@ -93,9 +103,20 @@ jobs:
         env:
           DEPLOY_NAME: ${{ env.name }}
           DEPLOY_STAMP: ${{ env.stamp }}
+          WATCH_MODE: ${{ secrets.WATCH_MODE }}
+          HEARTBEAT_AUTH_SHA256: ${{ secrets.HEARTBEAT_AUTH_SHA256 }}
         run: |
-          ssh -i "$key" -o "StrictHostKeyChecking no" "$host" \
-            "DEPLOY_NAME='${DEPLOY_NAME}' DEPLOY_STAMP='${DEPLOY_STAMP}' bash -s" <<'EOF'
+          set -euo pipefail
+          for setting in WATCH_MODE HEARTBEAT_AUTH_SHA256; do
+            case "${!setting}" in
+              *$'\r'*|*$'\n'*) printf 'Invalid %s\n' "$setting" >&2; exit 1 ;;
+            esac
+          done
+
+          {
+            printf 'DEPLOY_NAME=%q\nDEPLOY_STAMP=%q\n' "$DEPLOY_NAME" "$DEPLOY_STAMP"
+            printf 'WATCH_MODE=%q\nHEARTBEAT_AUTH_SHA256=%q\n' "$WATCH_MODE" "$HEARTBEAT_AUTH_SHA256"
+            cat <<'EOF'
           set -euo pipefail
 
           TAR="${HOME}/${DEPLOY_NAME}-${DEPLOY_STAMP}.tar"
@@ -106,12 +127,13 @@ jobs:
           sudo docker stop "${DEPLOY_NAME}" 2>/dev/null || true
           sudo docker rm "${DEPLOY_NAME}" 2>/dev/null || true
 
-          sudo docker run \
+          printf 'WATCH_MODE=%s\nHEARTBEAT_AUTH_SHA256=%s\n' "$WATCH_MODE" "$HEARTBEAT_AUTH_SHA256" | sudo docker run \
+            --env-file /dev/stdin \
             --log-driver json-file \
             --log-opt max-size=10m \
             --log-opt max-file=1 \
             -d --restart always \
-            -p 3033:3033 \
+            -p 127.0.0.1:3033:3033 \
             -e NODE_ENV=production \
             -e "NODE_OPTIONS=--max-old-space-size=96" \
             --name "${DEPLOY_NAME}" \
@@ -133,3 +155,4 @@ jobs:
 
           sudo docker ps --filter "name=^/${DEPLOY_NAME}$"
           EOF
+          } | ssh -i "$key" -o "StrictHostKeyChecking no" "$host" 'bash -s'

@@ -1,0 +1,19 @@
+name: AC_WATCHER_ORACLE
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  test-and-build:
+    uses: ./.github/workflows/deploy-oracle.yml
+    secrets:
+      # Pass the configuration variable as a secret so the runner masks it before steps start.
+      WATCH_MODE: ${{ vars.WATCH_MODE }}
+      HEARTBEAT_AUTH_SHA256: ${{ secrets.HEARTBEAT_AUTH_SHA256 }}
+      PINGING_HOST: ${{ secrets.PINGING_HOST }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      MONGO_URL: ${{ secrets.MONGO_URL }}
+      ORACLE_SSH: ${{ secrets.ORACLE_SSH }}
