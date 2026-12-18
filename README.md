@@ -101,15 +101,23 @@ interval and verify presence sampling on the minute boundaries.
 - Internal logging with the ability to retrieve any level of internal logs at any time.
   ![](./docs/graphs-message.png)
 
-## Private notifications
+## Automatic Telegram notifications
 
 Users listed in `TG_USERS_IDS` receive automatic private status updates and
 scheduled graphs by default. Set `IS_NOTIFY_USERS=false` to turn off those
-deliveries. Leaving the setting unset or empty keeps deliveries enabled.
-Listed users can still run `/status`, graph commands, and other commands they
-already have access to. Administrator deliveries follow their existing rules.
+deliveries. Leaving the setting unset, empty or set to `true` keeps deliveries
+enabled. Listed users can still run `/status`, graph commands, and other commands
+they already have access to. Administrator deliveries follow their existing rules.
 
-For Oracle deployments, configure `IS_NOTIFY_USERS` as a GitHub Actions variable.
+Groups listed in `TG_GROUPS_IDS` receive automatic status updates by default.
+Set `IS_NOTIFY_GROUPS=false` to skip those updates and the associated deletion,
+message tracking and pinning. Unset, empty and `true` keep updates enabled.
+Listed groups can still request `/status` and graphs. A requested group status
+still replaces the previous status message and pins the new one if configured.
+
+Both flags opt out only on the exact lowercase value `false`. For Oracle
+deployments, configure `IS_NOTIFY_USERS` and `IS_NOTIFY_GROUPS` as GitHub Actions
+variables.
 
 ## Available Commands
 

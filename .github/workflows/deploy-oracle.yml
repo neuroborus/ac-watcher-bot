@@ -36,6 +36,7 @@ jobs:
           TG_USERS_IDS: ${{ vars.TG_USERS_IDS }}
           IS_NOTIFY_ADMIN: ${{ vars.IS_NOTIFY_ADMIN }}
           IS_NOTIFY_USERS: ${{ vars.IS_NOTIFY_USERS }}
+          IS_NOTIFY_GROUPS: ${{ vars.IS_NOTIFY_GROUPS }}
           IS_ADMIN_NOTIFY_WITH_SOUND: ${{ vars.IS_ADMIN_NOTIFY_WITH_SOUND }}
           IS_CHANNEL_NOTIFY_WITH_SOUND: ${{ vars.IS_CHANNEL_NOTIFY_WITH_SOUND }}
           IS_USERS_NOTIFY_WITH_SOUND: ${{ vars.IS_USERS_NOTIFY_WITH_SOUND }}
@@ -56,11 +57,8 @@ jobs:
             echo "TG_GROUPS_IDS=$TG_GROUPS_IDS"
             echo "TG_USERS_IDS=$TG_USERS_IDS"
             echo "IS_NOTIFY_ADMIN=$IS_NOTIFY_ADMIN"
-            if [ "$IS_NOTIFY_USERS" = 'false' ]; then
-              echo 'IS_NOTIFY_USERS=false'
-            else
-              echo 'IS_NOTIFY_USERS=true'
-            fi
+            echo "IS_NOTIFY_USERS=$IS_NOTIFY_USERS"
+            echo "IS_NOTIFY_GROUPS=$IS_NOTIFY_GROUPS"
             echo "IS_ADMIN_NOTIFY_WITH_SOUND=$IS_ADMIN_NOTIFY_WITH_SOUND"
             echo "IS_CHANNEL_NOTIFY_WITH_SOUND=$IS_CHANNEL_NOTIFY_WITH_SOUND"
             echo "IS_USERS_NOTIFY_WITH_SOUND=$IS_USERS_NOTIFY_WITH_SOUND"

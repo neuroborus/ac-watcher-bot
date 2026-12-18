@@ -11,10 +11,12 @@ const admin = 101;
 const user = 102;
 const channel = -103;
 const group = -104;
+const previousGroupMessage = 42;
 const recipientEnv = {
     TG_USERS_IDS: `${user},${admin}`,
     TG_CHANNEL_ID: String(channel),
 };
+const groupEnv = {TG_GROUPS_IDS: String(group), IS_PIN_STATUS_IN_GROUPS: 'true'};
 
 function startWorker(t, {mongoConnected = true, lastHistory = null, mode = 'icmp', realCron = false,
     readyAt = at(12, 0), defaultTimezone, env} = {}) {
@@ -110,6 +112,16 @@ function mockGraphDelivery(t) {
     const sendPhoto = t.mock.method(methods, 'sendPhotoWithRetries', async () => {});
     const remove = t.mock.method(fs, 'rm', async () => {});
     return {createGraph, sendPhoto, remove};
+}
+
+function mockGroupDelivery(t) {
+    const mongo = require('../src/services/mongo.service');
+    const {methods} = require('../src/services/telegram');
+    const read = t.mock.method(mongo, 'getGroupMessage', async () => previousGroupMessage);
+    const save = t.mock.method(mongo, 'setGroupMessage', async () => {});
+    const remove = t.mock.method(methods, 'deleteMessageWithRetries', async () => {});
+    const pin = t.mock.method(methods, 'pinMessageWithRetries', async () => {});
+    return {read, save, remove, pin};
 }
 
 test('ICMP probes at second 55 and skips reboot minutes and overlapping ticks', async (t) => {
@@ -317,6 +329,36 @@ for (const [label, env, recipients] of [
     });
 }
 
+for (const [label, env, deliversToGroup] of [
+    ['unset', {}, true],
+    ['empty', {IS_NOTIFY_GROUPS: ''}, true],
+    ['true', {IS_NOTIFY_GROUPS: 'true'}, true],
+    ['False', {IS_NOTIFY_GROUPS: 'False'}, true],
+    ['false', {IS_NOTIFY_GROUPS: 'false'}, false],
+]) {
+    test(`Confirmed status transition handles group delivery with IS_NOTIFY_GROUPS ${label}`, async (t) => {
+        const {sample, sendMessage, create} = startWorker(t, {
+            lastHistory: {isAvailable: false},
+            env: {...recipientEnv, ...groupEnv, ...env},
+        });
+        const {read, save, remove, pin} = mockGroupDelivery(t);
+        const state = require('../src/services/telegram/telegram-state');
+
+        await sample(0, true);
+        await sample(1, true);
+
+        const recipients = [admin, channel, user, admin];
+        if (deliversToGroup) recipients.push(group);
+        assert.deepEqual(calls(sendMessage).map(([, chat]) => chat), recipients);
+        assert.deepEqual(calls(read), deliversToGroup ? [[group]] : []);
+        assert.deepEqual(calls(save), deliversToGroup ? [[group, 1]] : []);
+        assert.deepEqual(calls(remove), deliversToGroup ? [[previousGroupMessage, group]] : []);
+        assert.deepEqual(calls(pin), deliversToGroup ? [[1, group, {disable_notification: true}]] : []);
+        assert.equal(state.getGroupMessage(group), deliversToGroup ? 1 : undefined);
+        assert.deepEqual(calls(create), [[{isAvailable: true, createdAt: at(12, 0)}]]);
+    });
+}
+
 for (const [label, env, recipients] of [
     ['enabled by default', {}, [channel, admin, user, admin]],
     ['disabled', {IS_NOTIFY_USERS: 'false'}, [channel, admin]],
@@ -357,6 +399,40 @@ test('Listed users can request status and graphs with private notifications disa
     assert.deepEqual(calls(sendMessage).map(([, chat]) => chat), [user]);
     assert.deepEqual(calls(sendPhoto), [['week.png', user], ['month.png', user]]);
     assert.deepEqual(calls(sendPhotos), [[['week.png', 'month.png'], user]]);
+    assert.deepEqual(calls(remove), [['week.png'], ['month.png'], ['week.png'], ['month.png']]);
+});
+
+test('Configured groups can request status and graphs with IS_NOTIFY_GROUPS false', async (t) => {
+    const {sendMessage} = startWorker(t, {
+        lastHistory: {isAvailable: false},
+        env: {...groupEnv, IS_NOTIFY_GROUPS: 'false'},
+    });
+    const delivery = mockGroupDelivery(t);
+    const {sendPhoto, remove} = mockGraphDelivery(t);
+    const {methods} = require('../src/services/telegram');
+    const {groupMiddleware} = require('../src/services/telegram/telegram-middlewares');
+    const sendPhotos = t.mock.method(methods, 'sendPhotosGroupWithRetries', async () => {});
+    const commands = registerCommands();
+    const ctx = {
+        from: {id: user},
+        update: {message: {chat: {id: group}}},
+        reply: t.mock.fn(),
+        leaveChat: t.mock.fn(),
+    };
+
+    for (const command of ['status', 'graph_week', 'graph_month', 'graphs']) {
+        await groupMiddleware(ctx, () => commands.get(command)(ctx));
+    }
+    assert.deepEqual(calls(ctx.leaveChat), []);
+    assert.deepEqual(calls(ctx.reply), []);
+    assert.deepEqual(calls(sendMessage).map(([, chat]) => chat), [group]);
+    assert.match(calls(sendMessage)[0][0], /#LOST/);
+    assert.deepEqual(calls(delivery.read), [[group]]);
+    assert.deepEqual(calls(delivery.save), [[group, 1]]);
+    assert.deepEqual(calls(delivery.remove), [[previousGroupMessage, group]]);
+    assert.deepEqual(calls(delivery.pin), [[1, group, {disable_notification: true}]]);
+    assert.deepEqual(calls(sendPhoto), [['week.png', group], ['month.png', group]]);
+    assert.deepEqual(calls(sendPhotos), [[['week.png', 'month.png'], group]]);
     assert.deepEqual(calls(remove), [['week.png'], ['month.png'], ['week.png'], ['month.png']]);
 });
 

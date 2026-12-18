@@ -69,8 +69,10 @@ async function notifyAboutStatus(status) {
     for (const user of notifiedUsers) {
         await methods.sendMessage(msg, user, {disable_notification: telegram.USERS_NOTIFY_WITH_SOUND});
     }
-    for (const group of telegram.GROUPS) {
-        await notifyGroup(msg, group);
+    if (telegram.NOTIFY_GROUPS) {
+        for (const group of telegram.GROUPS) {
+            await notifyGroup(msg, group);
+        }
     }
     state.setIsNotifying(false);
 }
