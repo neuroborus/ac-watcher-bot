@@ -3,7 +3,7 @@
 ### Description
 
 This is a telegram bot for monitoring and collecting statistics of power outages. <br>
-It collects information by pinging home router. <br>
+It collects information from authenticated heartbeats or by pinging a home router. <br>
 Allows to collect and visualise statistics, forecast future `reinstatement`/`outages`. <br>
 Provides ability to set up notifications about it in different ways.
 
@@ -28,9 +28,62 @@ plus `AWS_SESSION_TOKEN` when using temporary credentials. Set
 `authMechanism=MONGODB-AWS` in `MONGO_URL` and omit the AWS username, password,
 and session token from the URI. [MongoDB driver upgrade guide](https://www.mongodb.com/docs/drivers/node/current/reference/upgrade/#version-70-breaking-changes) · [AWS IAM authentication](https://www.mongodb.com/docs/drivers/node/current/security/authentication/aws-iam/)
 
-The [Oracle workflow](.github/workflows/deploy-oracle.yml) supplies `MONGO_URL`
+The [Oracle workflow](.github/workflows/deploy-oracle-trigger.yml) supplies `MONGO_URL`
 to the container. For AWS IAM deployments, provision the chosen credential
 source separately in the running container.
+
+## Monitoring modes
+
+`WATCH_MODE=heartbeat` is the default when `WATCH_MODE` is unset or empty.
+It requires `HEARTBEAT_AUTH_SHA256`, the 64-character lowercase hex SHA-256
+digest of the full `Authorization` header value. Configure one heartbeat
+client to send `POST /v1/heartbeat` over HTTPS every 30 seconds with
+`Authorization: Bearer <token>`. Generate the token and digest locally in a
+private terminal, then put the token in the client's protected configuration
+and the digest in the server's runtime configuration.
+
+```sh
+node - <<'NODE'
+const {createHash, randomBytes} = require('node:crypto');
+const token = randomBytes(32).toString('base64url');
+const digest = createHash('sha256').update(`Bearer ${token}`, 'utf8').digest('hex');
+console.log(`Client token: ${token}`);
+console.log(`HEARTBEAT_AUTH_SHA256: ${digest}`);
+NODE
+```
+
+In heartbeat mode, a successful request returns an empty `204`. The bot
+samples presence in complete one-minute windows ending at second 55 UTC and
+confirms a change after two consecutive contrary samples. A receipt belongs
+to the window in which the server accepts it. Missing heartbeats can
+indicate power loss, a stopped client, or a network failure.
+
+`WATCH_MODE=icmp` requires a nonblank `PINGING_HOST`. An unset or empty digest
+keeps ping-only operation. Supplying the digest also enables the heartbeat
+endpoint for diagnostics. Success returns an empty `200` and leaves status
+and history untouched. The ICMP probe continues to supply availability.
+
+### Oracle rollout
+
+Before upgrading an installation that should keep outbound ICMP, set the
+GitHub Actions variable `WATCH_MODE` to `icmp`. Set the
+`HEARTBEAT_AUTH_SHA256` Actions secret whenever the listener is enabled.
+Leave it unset or empty for ping-only operation. The Oracle workflow passes
+both values at container startup and publishes port `3033` only on host
+loopback (`127.0.0.1:3033`).
+
+Use the existing host HTTPS proxy or provision one before rollout. Verify
+that remote clients reach the endpoint over HTTPS through the proxy and
+cannot reach the plaintext backend directly. The proxy must forward
+Authorization unchanged and reject duplicate Authorization fields or preserve
+them so the bot can reject them. In either mode, verify the existing proxy
+access log records timestamp, query-free path, and status and excludes
+Authorization, token, digest, and body.
+
+To validate traffic before switching modes, keep `WATCH_MODE=icmp`, set the
+digest secret, and verify a continuous series of `200` entries at the
+30-second client interval. After switching to `WATCH_MODE=heartbeat`, verify
+`204` responses and presence sampling on the minute boundaries.
 
 # Basic Features:
 

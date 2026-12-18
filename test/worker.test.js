@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const {once} = require('node:events');
 const {dirname, sep} = require('node:path');
 const process = require('node:process');
 const {test} = require('node:test');
@@ -7,7 +8,8 @@ const sourceDir = dirname(require.resolve('../src/index')) + sep;
 const host = 'router.test';
 const admin = 101;
 
-function startWorker(t, {mongoConnected = true, lastHistory = null} = {}) {
+function startWorker(t, {mongoConnected = true, lastHistory = null, mode = 'icmp', realCron = false,
+    readyAt = at(12, 0), defaultTimezone} = {}) {
     const originalEnv = process.env;
     // Load fresh application singletons for each startup, including the Mongo flag.
     t.after(() => {
@@ -17,13 +19,14 @@ function startWorker(t, {mongoConnected = true, lastHistory = null} = {}) {
         }
     });
     process.env = {
+        WATCH_MODE: mode,
         PINGING_HOST: host,
         IS_MONGO_CONNECTED: String(mongoConnected),
         IS_PREDICTION: 'false',
         TG_ADMIN_ID: String(admin),
         IS_NOTIFY_ADMIN: 'true',
     };
-    t.mock.timers.enable({apis: ['Date']});
+    t.mock.timers.enable({apis: realCron ? ['Date', 'setTimeout'] : ['Date'], now: readyAt});
     t.mock.method(console, 'log', () => {});
     t.mock.method(console, 'trace', () => {});
     t.mock.method(console, 'warn', () => {});
@@ -34,8 +37,17 @@ function startWorker(t, {mongoConnected = true, lastHistory = null} = {}) {
     require.cache[require.resolve('../src/mongo')] = {exports: {History: {create, findOne}}};
     require.cache[require.resolve('../src/services/telegram/telegram-bot')] = {exports: {bot: {}}};
 
-    const schedules = new Map();
-    t.mock.method(require('node-cron'), 'schedule', (pattern, callback) => schedules.set(pattern, callback));
+    const cron = require('node-cron');
+    const {createTask} = cron;
+    const schedules = [];
+    t.mock.method(cron, 'createTask', (pattern, callback, options) => {
+        // Model the local timezone explicitly because node-cron caches its default formatter.
+        const cronOptions = defaultTimezone ? {timezone: defaultTimezone, ...options} : options;
+        const task = realCron ? createTask(pattern, callback, cronOptions) : {start() {}, destroy() {}};
+        schedules.push({pattern, callback, options, task});
+        t.after(() => task.destroy());
+        return task;
+    });
     const probe = t.mock.method(require('ping').promise, 'probe', async () => ({alive: true}));
     const telegram = require('../src/services/telegram');
     const sendMessage = t.mock.method(telegram.methods, 'sendMessage', async () => 1);
@@ -43,11 +55,13 @@ function startWorker(t, {mongoConnected = true, lastHistory = null} = {}) {
     const sendAlert = t.mock.method(require('../src/services/notifications'), 'sendAlert',
         (message) => assert.fail(message));
 
-    require('../src/services/worker').startWorker();
+    let recordHeartbeat;
+    const listener = mode === 'heartbeat' ? {activate: (record) => { recordHeartbeat = record; }} : undefined;
+    require('../src/services/worker').startWorker(process.env.WATCH_MODE, listener);
 
-    function tick(date) {
-        t.mock.timers.setTime(date.getTime());
-        return schedules.get('55 */1 * * * *')();
+    function tick(date, delay = 0) {
+        t.mock.timers.setTime(date.getTime() + delay);
+        return schedules.find(({pattern}) => pattern === '55 */1 * * * *').callback({date});
     }
 
     function sample(minute, alive) {
@@ -55,7 +69,12 @@ function startWorker(t, {mongoConnected = true, lastHistory = null} = {}) {
         return tick(at(12, minute));
     }
 
-    return {tick, sample, probe, create, readHistory, notify, sendMessage, sendAlert};
+    function receive(time) {
+        t.mock.timers.setTime(time);
+        recordHeartbeat();
+    }
+
+    return {tick, sample, probe, create, readHistory, notify, sendMessage, sendAlert, receive, schedules};
 }
 
 function at(hour, minute) {
@@ -67,7 +86,8 @@ function calls(mocked) {
 }
 
 test('ICMP probes at second 55 and skips reboot minutes and overlapping ticks', async (t) => {
-    const {tick, probe} = startWorker(t);
+    const {tick, probe, schedules} = startWorker(t);
+    assert.equal(schedules[0].options, undefined);
     for (const minute of [0, 1, 2]) await tick(at(3, minute));
     assert.deepEqual(calls(probe), []);
 
@@ -249,4 +269,61 @@ test('Without MongoDB, /status stays cold until a confirmed transition', async (
     assert.equal(recipient, admin);
     assert.deepEqual(calls(readHistory), []);
     assert.deepEqual(calls(create), []);
+});
+
+test('Heartbeat uses the real cron boundary after a 10-second delay during ICMP reboot exclusions', async (t) => {
+    const {schedules, receive, create, probe, notify} = startWorker(t, {
+        mode: 'heartbeat', realCron: true, readyAt: at(2, 59),
+    });
+    assert.deepEqual(schedules.map(({pattern}) => pattern), ['55 */1 * * * *', '1 0 * * 1', '1 0 1 * *']);
+    const boundary = at(3, 0);
+    receive(boundary.getTime() - 1000);
+    const finished = once(schedules[0].task, 'execution:finished');
+    t.mock.timers.setTime(boundary.getTime() + 10_000);
+    t.mock.timers.tick(0);
+    const [{date, triggeredAt}] = await finished;
+
+    assert.deepEqual(date, boundary);
+    assert.equal(triggeredAt.getTime(), boundary.getTime() + 10_000);
+    assert.deepEqual(calls(create), [[{isAvailable: true, createdAt: undefined}]]);
+    assert.deepEqual(calls(notify), []);
+    assert.deepEqual(calls(probe), []);
+});
+
+test('Heartbeat cron keeps consecutive minute boundaries across the Kyiv autumn clock change', (t) => {
+    const readyAt = new Date('2026-10-24T23:59:55Z');
+    const {schedules} = startWorker(t, {mode: 'heartbeat', realCron: true, readyAt, defaultTimezone: 'Europe/Kyiv'});
+    const [heartbeat, weekly, monthly] = schedules;
+    assert.equal(weekly.options, undefined);
+    assert.equal(monthly.options, undefined);
+
+    for (const boundary of [readyAt, new Date('2026-10-25T00:59:55Z'), new Date('2026-10-25T01:00:55Z')]) {
+        t.mock.timers.setTime(+boundary);
+        assert.deepEqual(heartbeat.task.getNextRun(), new Date(+boundary + 60_000));
+    }
+});
+
+test('Heartbeat resets confirmation after a gap and backdates OFF and recovery after delayed ticks', async (t) => {
+    const {receive, tick, notify, create, probe} = startWorker(t, {mode: 'heartbeat'});
+    receive(at(12, 1).getTime() - 30_000);
+    await tick(at(12, 1));
+    await tick(at(12, 2));
+    await tick(at(12, 4), 10_000);
+    assert.deepEqual(calls(notify), []);
+
+    await tick(at(12, 5), 10_000);
+    assert.deepEqual(calls(notify), [[false]]);
+    receive(at(12, 6).getTime() - 30_000);
+    await tick(at(12, 6));
+    assert.deepEqual(calls(notify), [[false]]);
+
+    receive(at(12, 7).getTime() - 30_000);
+    await tick(at(12, 7), 10_000);
+    assert.deepEqual(calls(notify), [[false], [true]]);
+    assert.deepEqual(calls(create), [
+        [{isAvailable: true, createdAt: undefined}],
+        [{isAvailable: false, createdAt: at(12, 4)}],
+        [{isAvailable: true, createdAt: at(12, 6)}],
+    ]);
+    assert.deepEqual(calls(probe), []);
 });

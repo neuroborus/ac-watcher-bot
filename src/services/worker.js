@@ -9,6 +9,7 @@ const telegram = require('./telegram');
 const ping = require('./ping.service');
 const mongo = require('./mongo.service');
 const history = require('./history');
+const {createHeartbeatSampler} = require('./heartbeat-sampler');
 
 const {MONGO_CONNECTED} = require('../configs/mongo.config');
 const {SAMPLE} = require('../configs/history.config');
@@ -20,22 +21,42 @@ let pendingConfirmation;
 let isClearingLogFiles = false;
 let isPenguining = false;
 
-function startWorker() {
+function startWorker(mode, listener) {
     console.log('Worker started!');
-    cron.schedule(watcher.PING_PATTERN, async () => {
-        await penguin();
-    });
-    cron.schedule(watcher.EVERY_WEEK_PATTERN, async () => {
-        // Actualize data for predictions and send graphs
-        await clearLogFiles();
-        if (!MONGO_CONNECTED) return;
-        await graphDelivery(SAMPLE.WEEK);
-    });
+    const tasks = [];
+    const heartbeat = mode === 'heartbeat' ? createHeartbeatSampler(handleHeartbeatSample) : undefined;
 
-    cron.schedule(watcher.EVERY_MONTH_PATTERN, async () => {
-        if (!MONGO_CONNECTED) return;
-        await graphDelivery(SAMPLE.MONTH);
-    });
+    function schedule(pattern, callback, options) {
+        const task = cron.createTask(pattern, callback, options);
+        tasks.push(task);
+        task.start();
+    }
+
+    try {
+        if (heartbeat) {
+            schedule(watcher.PING_PATTERN, ({date}) => heartbeat.sample(date), {
+                timezone: 'UTC',
+                missedExecutionTolerance: watcher.SAMPLE_WINDOW_MS
+            });
+        } else {
+            schedule(watcher.PING_PATTERN, penguin);
+        }
+        schedule(watcher.EVERY_WEEK_PATTERN, async () => {
+            // Actualize data for predictions and send graphs
+            await clearLogFiles();
+            if (!MONGO_CONNECTED) return;
+            await graphDelivery(SAMPLE.WEEK);
+        });
+
+        schedule(watcher.EVERY_MONTH_PATTERN, async () => {
+            if (!MONGO_CONNECTED) return;
+            await graphDelivery(SAMPLE.MONTH);
+        });
+        listener?.activate(heartbeat?.start());
+    } catch (err) {
+        for (const task of tasks) task.destroy();
+        throw err;
+    }
 }
 
 async function graphDelivery(type) {
@@ -70,6 +91,15 @@ async function penguin() {
         await notifications.sendAlert(`penguin() -=> ${err}`, WHERE);
     } finally {
         isPenguining = false;
+    }
+}
+
+async function handleHeartbeatSample(isAvailable, observedAt, followsGap) {
+    if (followsGap) pendingConfirmation = undefined;
+    try {
+        await handleAvailabilitySample(isAvailable, observedAt);
+    } catch (err) {
+        await notifications.sendAlert(`Heartbeat sample -=> ${err}`, WHERE);
     }
 }
 
