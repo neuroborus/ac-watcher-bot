@@ -4,6 +4,7 @@ const {
     TG_USERS_IDS,
     TG_GROUPS_IDS,
     IS_NOTIFY_ADMIN,
+    IS_NOTIFY_USERS,
     IS_PIN_STATUS_IN_GROUPS,
     IS_ADMIN_NOTIFY_WITH_SOUND,
     IS_CHANNEL_NOTIFY_WITH_SOUND,
@@ -73,6 +74,7 @@ module.exports = {
         TG_USERS_IDS ? TG_USERS_IDS.split(",") : []
     ).map(item => parseInt(item, 10)),
     NOTIFY_ADMIN: IS_NOTIFY_ADMIN === 'true',
+    NOTIFY_USERS: IS_NOTIFY_USERS !== 'false',
     PIN_STATUS_IN_GROUPS: IS_PIN_STATUS_IN_GROUPS === 'true',
     ADMIN_NOTIFY_WITH_SOUND: IS_ADMIN_NOTIFY_WITH_SOUND === 'true',
     CHANNEL_NOTIFY_WITH_SOUND: IS_CHANNEL_NOTIFY_WITH_SOUND === 'true',

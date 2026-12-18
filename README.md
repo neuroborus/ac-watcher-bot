@@ -101,6 +101,16 @@ interval and verify presence sampling on the minute boundaries.
 - Internal logging with the ability to retrieve any level of internal logs at any time.
   ![](./docs/graphs-message.png)
 
+## Private notifications
+
+Users listed in `TG_USERS_IDS` receive automatic private status updates and
+scheduled graphs by default. Set `IS_NOTIFY_USERS=false` to turn off those
+deliveries. Leaving the setting unset or empty keeps deliveries enabled.
+Listed users can still run `/status`, graph commands, and other commands they
+already have access to. Administrator deliveries follow their existing rules.
+
+For Oracle deployments, configure `IS_NOTIFY_USERS` as a GitHub Actions variable.
+
 ## Available Commands
 
 - **/graphs**: Retrieve graphs for the last week and month.
