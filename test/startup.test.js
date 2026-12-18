@@ -27,6 +27,7 @@ function bootWithStubs() {
         };
         server.emit('request', request, {
             writeHead(status) {
+                this.statusCode = status;
                 console.log(`HTTP ${status}`);
                 return this;
             },
@@ -123,7 +124,10 @@ test('Startup binds before Telegram and gates acceptance until monitor registrat
         assert.equal(stderr, '');
         assert.deepEqual(stdout.trim().split('\n'), [
             'Bind 0.0.0.0:3033', 'Listening', 'Telegram startup', 'Telegram info', 'Worker started!',
-            'HTTP 503', 'HTTP 503', 'HTTP 503', `HTTP ${response}`,
+            'HTTP 503', 'POST /v1/heartbeat 503',
+            'HTTP 503', 'POST /v1/heartbeat 503',
+            'HTTP 503', 'POST /v1/heartbeat 503',
+            `HTTP ${response}`, `POST /v1/heartbeat ${response}`,
         ]);
     }
 
@@ -137,7 +141,9 @@ test('Startup binds before Telegram and gates acceptance until monitor registrat
 test('A monitor registration failure releases the listener and partially started jobs', async () => {
     const {stdout, stderr} = await boot({HEARTBEAT_AUTH_SHA256: digest, REGISTRATION_FAILURE: '1'});
     assert.match(stderr, /^Error: Synthetic registration failure/);
-    assert.deepEqual(stdout.trim().split('\n').slice(-6), [
-        'HTTP 503', 'HTTP 503', 'Task destroyed', 'Task destroyed', 'Listener closed', 'Telegram alert',
+    assert.deepEqual(stdout.trim().split('\n').slice(-8), [
+        'HTTP 503', 'POST /v1/heartbeat 503',
+        'HTTP 503', 'POST /v1/heartbeat 503',
+        'Task destroyed', 'Task destroyed', 'Listener closed', 'Telegram alert',
     ]);
 });
