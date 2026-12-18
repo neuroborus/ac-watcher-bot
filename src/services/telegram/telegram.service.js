@@ -8,6 +8,7 @@ const mongo = require('../mongo.service');
 const history = require('../history/history.service');
 
 const {PREDICTION} = require('../../configs/watcher.config');
+const notifiedUsers = telegram.NOTIFY_USERS ? telegram.USERS : [];
 
 
 async function logsToAdmin(layer) {
@@ -33,7 +34,7 @@ async function photoToChannel(filepath) {
 
 async function photoToUsers(filepath) {
     await methods.sendPhotoWithRetries(filepath, telegram.ADMIN);
-    for (const user of telegram.USERS) {
+    for (const user of notifiedUsers) {
         await methods.sendPhotoWithRetries(filepath, user);
     }
 }
@@ -46,7 +47,7 @@ async function photosToChannel(photoPaths) {
 
 async function photosToUsers(photoPaths) {
     await methods.sendPhotosGroupWithRetries(photoPaths, telegram.ADMIN);
-    for (const user of telegram.USERS) {
+    for (const user of notifiedUsers) {
         await methods.sendPhotosGroupWithRetries(photoPaths, user);
     }
 }
@@ -65,11 +66,13 @@ async function notifyAboutStatus(status) {
     if (telegram.CHANNEL) {
         await methods.sendMessage(msg, telegram.CHANNEL, {disable_notification: telegram.CHANNEL_NOTIFY_WITH_SOUND});
     }
-    for (const user of telegram.USERS) {
+    for (const user of notifiedUsers) {
         await methods.sendMessage(msg, user, {disable_notification: telegram.USERS_NOTIFY_WITH_SOUND});
     }
-    for (const group of telegram.GROUPS) {
-        await notifyGroup(msg, group);
+    if (telegram.NOTIFY_GROUPS) {
+        for (const group of telegram.GROUPS) {
+            await notifyGroup(msg, group);
+        }
     }
     state.setIsNotifying(false);
 }

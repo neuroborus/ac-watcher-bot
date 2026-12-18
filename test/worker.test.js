@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const {once} = require('node:events');
+const fs = require('node:fs/promises');
 const {dirname, sep} = require('node:path');
 const process = require('node:process');
 const {test} = require('node:test');
@@ -7,9 +8,18 @@ const {test} = require('node:test');
 const sourceDir = dirname(require.resolve('../src/index')) + sep;
 const host = 'router.test';
 const admin = 101;
+const user = 102;
+const channel = -103;
+const group = -104;
+const previousGroupMessage = 42;
+const recipientEnv = {
+    TG_USERS_IDS: `${user},${admin}`,
+    TG_CHANNEL_ID: String(channel),
+};
+const groupEnv = {TG_GROUPS_IDS: String(group), IS_PIN_STATUS_IN_GROUPS: 'true'};
 
 function startWorker(t, {mongoConnected = true, lastHistory = null, mode = 'icmp', realCron = false,
-    readyAt = at(12, 0), defaultTimezone} = {}) {
+    readyAt = at(12, 0), defaultTimezone, env} = {}) {
     const originalEnv = process.env;
     // Load fresh application singletons for each startup, including the Mongo flag.
     t.after(() => {
@@ -25,6 +35,7 @@ function startWorker(t, {mongoConnected = true, lastHistory = null, mode = 'icmp
         IS_PREDICTION: 'false',
         TG_ADMIN_ID: String(admin),
         IS_NOTIFY_ADMIN: 'true',
+        ...env,
     };
     t.mock.timers.enable({apis: realCron ? ['Date', 'setTimeout'] : ['Date'], now: readyAt});
     t.mock.method(console, 'log', () => {});
@@ -83,6 +94,34 @@ function at(hour, minute) {
 
 function calls(mocked) {
     return mocked.mock.calls.map(({arguments: args}) => args);
+}
+
+function registerCommands() {
+    const commands = new Map();
+    require('../src/services/telegram/telegram.commands').initializeCommands({
+        start() {},
+        command: (name, handler) => commands.set(name, handler),
+    });
+    return commands;
+}
+
+function mockGraphDelivery(t) {
+    const history = require('../src/services/history');
+    const {methods} = require('../src/services/telegram');
+    const createGraph = t.mock.method(history, 'createGraph', async (type) => `${type}.png`);
+    const sendPhoto = t.mock.method(methods, 'sendPhotoWithRetries', async () => {});
+    const remove = t.mock.method(fs, 'rm', async () => {});
+    return {createGraph, sendPhoto, remove};
+}
+
+function mockGroupDelivery(t) {
+    const mongo = require('../src/services/mongo.service');
+    const {methods} = require('../src/services/telegram');
+    const read = t.mock.method(mongo, 'getGroupMessage', async () => previousGroupMessage);
+    const save = t.mock.method(mongo, 'setGroupMessage', async () => {});
+    const remove = t.mock.method(methods, 'deleteMessageWithRetries', async () => {});
+    const pin = t.mock.method(methods, 'pinMessageWithRetries', async () => {});
+    return {read, save, remove, pin};
 }
 
 test('ICMP probes at second 55 and skips reboot minutes and overlapping ticks', async (t) => {
@@ -242,12 +281,7 @@ test('The overlap guard holds through a failing history write and then releases'
 
 test('Without MongoDB, /status stays cold until a confirmed transition', async (t) => {
     const {sample, create, readHistory, notify, sendMessage} = startWorker(t, {mongoConnected: false});
-    const commands = new Map();
-    require('../src/services/telegram/telegram.commands').initializeCommands({
-        start() {},
-        command: (name, handler) => commands.set(name, handler),
-    });
-    const status = commands.get('status');
+    const status = registerCommands().get('status');
     const ctx = {update: {message: {chat: {id: admin}}}, reply: t.mock.fn()};
 
     await status(ctx);
@@ -269,6 +303,137 @@ test('Without MongoDB, /status stays cold until a confirmed transition', async (
     assert.equal(recipient, admin);
     assert.deepEqual(calls(readHistory), []);
     assert.deepEqual(calls(create), []);
+});
+
+for (const [label, env, recipients] of [
+    ['unset', {}, [admin, channel, user, admin, group]],
+    ['empty', {IS_NOTIFY_USERS: ''}, [admin, channel, user, admin, group]],
+    ['true', {IS_NOTIFY_USERS: 'true'}, [admin, channel, user, admin, group]],
+    ['False', {IS_NOTIFY_USERS: 'False'}, [admin, channel, user, admin, group]],
+    ['false with admin status enabled', {IS_NOTIFY_USERS: 'false'}, [admin, channel, group]],
+    ['false with admin status disabled', {IS_NOTIFY_USERS: 'false', IS_NOTIFY_ADMIN: 'false'}, [channel, group]],
+]) {
+    test(`Confirmed status transition selects recipients with IS_NOTIFY_USERS ${label}`, async (t) => {
+        const {sample, sendMessage} = startWorker(t, {
+            lastHistory: {isAvailable: false},
+            env: {...recipientEnv, TG_GROUPS_IDS: String(group), ...env},
+        });
+        const mongo = require('../src/services/mongo.service');
+        t.mock.method(mongo, 'getGroupMessage', async () => undefined);
+        t.mock.method(mongo, 'setGroupMessage', async () => {});
+
+        await sample(0, true);
+        assert.deepEqual(calls(sendMessage), []);
+        await sample(1, true);
+        assert.deepEqual(calls(sendMessage).map(([, chat]) => chat), recipients);
+    });
+}
+
+for (const [label, env, deliversToGroup] of [
+    ['unset', {}, true],
+    ['empty', {IS_NOTIFY_GROUPS: ''}, true],
+    ['true', {IS_NOTIFY_GROUPS: 'true'}, true],
+    ['False', {IS_NOTIFY_GROUPS: 'False'}, true],
+    ['false', {IS_NOTIFY_GROUPS: 'false'}, false],
+]) {
+    test(`Confirmed status transition handles group delivery with IS_NOTIFY_GROUPS ${label}`, async (t) => {
+        const {sample, sendMessage, create} = startWorker(t, {
+            lastHistory: {isAvailable: false},
+            env: {...recipientEnv, ...groupEnv, ...env},
+        });
+        const {read, save, remove, pin} = mockGroupDelivery(t);
+        const state = require('../src/services/telegram/telegram-state');
+
+        await sample(0, true);
+        await sample(1, true);
+
+        const recipients = [admin, channel, user, admin];
+        if (deliversToGroup) recipients.push(group);
+        assert.deepEqual(calls(sendMessage).map(([, chat]) => chat), recipients);
+        assert.deepEqual(calls(read), deliversToGroup ? [[group]] : []);
+        assert.deepEqual(calls(save), deliversToGroup ? [[group, 1]] : []);
+        assert.deepEqual(calls(remove), deliversToGroup ? [[previousGroupMessage, group]] : []);
+        assert.deepEqual(calls(pin), deliversToGroup ? [[1, group, {disable_notification: true}]] : []);
+        assert.equal(state.getGroupMessage(group), deliversToGroup ? 1 : undefined);
+        assert.deepEqual(calls(create), [[{isAvailable: true, createdAt: at(12, 0)}]]);
+    });
+}
+
+for (const [label, env, recipients] of [
+    ['enabled by default', {}, [channel, admin, user, admin]],
+    ['disabled', {IS_NOTIFY_USERS: 'false'}, [channel, admin]],
+]) {
+    test(`Scheduled graphs select recipients with user notifications ${label}`, async (t) => {
+        const {schedules} = startWorker(t, {env: {...recipientEnv, IS_NOTIFY_ADMIN: 'false', ...env}});
+        const {createGraph, sendPhoto, remove} = mockGraphDelivery(t);
+        t.mock.method(require('../src/services/notifications'), 'sendInfo', async () => {});
+        t.mock.method(require('../src/services/telegram').service, 'logsToAdmin', async () => {});
+        t.mock.method(require('../src/tools/logger'), 'clearLogs', () => {});
+        t.mock.method(require('../src/tools/time'), 'sleep', async () => {});
+
+        const [, weekly, monthly] = schedules;
+        await weekly.callback();
+        await monthly.callback();
+        assert.deepEqual(calls(createGraph).map(([type]) => type), ['week', 'month']);
+        assert.deepEqual(calls(sendPhoto), ['week.png', 'month.png'].flatMap(
+            (file) => recipients.map((chat) => [file, chat])));
+        assert.deepEqual(calls(remove), [['week.png'], ['month.png']]);
+    });
+}
+
+test('Listed users can request status and graphs with private notifications disabled', async (t) => {
+    const {sendMessage} = startWorker(t, {
+        lastHistory: {isAvailable: false},
+        env: {...recipientEnv, IS_NOTIFY_USERS: 'false'},
+    });
+    const {sendPhoto, remove} = mockGraphDelivery(t);
+    const {methods} = require('../src/services/telegram');
+    const sendPhotos = t.mock.method(methods, 'sendPhotosGroupWithRetries', async () => {});
+    const commands = registerCommands();
+    const ctx = {from: {id: user}, update: {message: {chat: {id: user}}}, reply: t.mock.fn()};
+
+    for (const command of ['status', 'graph_week', 'graph_month', 'graphs']) {
+        await commands.get(command)(ctx);
+    }
+    assert.deepEqual(calls(ctx.reply), []);
+    assert.deepEqual(calls(sendMessage).map(([, chat]) => chat), [user]);
+    assert.deepEqual(calls(sendPhoto), [['week.png', user], ['month.png', user]]);
+    assert.deepEqual(calls(sendPhotos), [[['week.png', 'month.png'], user]]);
+    assert.deepEqual(calls(remove), [['week.png'], ['month.png'], ['week.png'], ['month.png']]);
+});
+
+test('Configured groups can request status and graphs with IS_NOTIFY_GROUPS false', async (t) => {
+    const {sendMessage} = startWorker(t, {
+        lastHistory: {isAvailable: false},
+        env: {...groupEnv, IS_NOTIFY_GROUPS: 'false'},
+    });
+    const delivery = mockGroupDelivery(t);
+    const {sendPhoto, remove} = mockGraphDelivery(t);
+    const {methods} = require('../src/services/telegram');
+    const {groupMiddleware} = require('../src/services/telegram/telegram-middlewares');
+    const sendPhotos = t.mock.method(methods, 'sendPhotosGroupWithRetries', async () => {});
+    const commands = registerCommands();
+    const ctx = {
+        from: {id: user},
+        update: {message: {chat: {id: group}}},
+        reply: t.mock.fn(),
+        leaveChat: t.mock.fn(),
+    };
+
+    for (const command of ['status', 'graph_week', 'graph_month', 'graphs']) {
+        await groupMiddleware(ctx, () => commands.get(command)(ctx));
+    }
+    assert.deepEqual(calls(ctx.leaveChat), []);
+    assert.deepEqual(calls(ctx.reply), []);
+    assert.deepEqual(calls(sendMessage).map(([, chat]) => chat), [group]);
+    assert.match(calls(sendMessage)[0][0], /#LOST/);
+    assert.deepEqual(calls(delivery.read), [[group]]);
+    assert.deepEqual(calls(delivery.save), [[group, 1]]);
+    assert.deepEqual(calls(delivery.remove), [[previousGroupMessage, group]]);
+    assert.deepEqual(calls(delivery.pin), [[1, group, {disable_notification: true}]]);
+    assert.deepEqual(calls(sendPhoto), [['week.png', group], ['month.png', group]]);
+    assert.deepEqual(calls(sendPhotos), [[['week.png', 'month.png'], group]]);
+    assert.deepEqual(calls(remove), [['week.png'], ['month.png'], ['week.png'], ['month.png']]);
 });
 
 test('Heartbeat uses the real cron boundary after a 10-second delay during ICMP reboot exclusions', async (t) => {
