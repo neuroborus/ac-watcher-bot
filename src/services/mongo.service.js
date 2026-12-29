@@ -15,9 +15,10 @@ async function createHistory(isAvailable, createdAt = undefined) {
     console.trace(`Sent to DB -> ${isAvailable}`);
 }
 
-async function getLastHistory() {
+async function getLastHistory(before) {
     if (!MONGO_CONNECTED) return undefined;
-    return await mongo.History.findOne()
+    const filter = before ? {createdAt: {$lt: before}} : {};
+    return await mongo.History.findOne(filter)
         .lean()
         .sort({createdAt: -1})
 }

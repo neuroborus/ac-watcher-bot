@@ -5,7 +5,8 @@
   "main": "index.js",
   "scripts": {
     "start": "node ./src/index.js",
-    "send-data-to-db": "node ./scripts/send-data-to-db.js"
+    "send-data-to-db": "node ./scripts/send-data-to-db.js",
+    "generate-graph": "node ./scripts/generate-graph.js"
   },
   "author": "neuroborus",
   "license": "ISC",

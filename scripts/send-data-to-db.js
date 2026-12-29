@@ -1,149 +1,73 @@
-const dotenv = require('dotenv');
-dotenv.config();
+/* global __dirname, process */
+require('dotenv').config();
 
+const {readFileSync, writeFileSync, renameSync, unlinkSync} = require('node:fs');
+const {join} = require('node:path');
 const {connectMongo, History} = require('../src/mongo');
 
+const file = join(__dirname, 'send-data-to-db.json');
+const lock = file + '.lock';
+const timestamp = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/;
 
+function parseRecord(record, index) {
+    const {createdAt, isAvailable} = record ?? {};
+    if (typeof isAvailable !== 'boolean') throw new Error(`Expected boolean isAvailable in record ${index + 1}`);
 
-const toSend /* = [
-    {   // July 2
-        createdAt: '2024-07-02T13:09:01.096+00:00',
-        isAvailable: true
-    },
-    {
-        createdAt: '2024-07-02T18:17:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-02T18:27:01.096+00:00',
-        isAvailable: true
-    },
-    {
-        createdAt: '2024-07-02T20:34:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-02T21:58:01.096+00:00',
-        isAvailable: true
-    },
-    {   // July 3
-        createdAt: '2024-07-03T02:11:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-03T06:08:01.096+00:00',
-        isAvailable: true
-    },
-    {
-        createdAt: '2024-07-03T09:03:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-03T12:23:01.096+00:00',
-        isAvailable: true
-    },
-    {
-        createdAt: '2024-07-03T16:15:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-03T18:13:01.096+00:00',
-        isAvailable: true
-    },
-    {   // July 4
-        createdAt: '2024-07-04T03:01:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-04T03:02:01.096+00:00',
-        isAvailable: true
-    },
-    {
-        createdAt: '2024-07-04T09:09:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-04T09:13:01.096+00:00',
-        isAvailable: true
-    },
-    {
-        createdAt: '2024-07-04T13:18:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-04T15:52:01.096+00:00',
-        isAvailable: true
-    },
-    {
-        createdAt: '2024-07-04T20:16:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-04T23:04:01.096+00:00',
-        isAvailable: true
-    },
-    {   // July 5
-        createdAt: '2024-07-05T02:01:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-05T06:21:01.096+00:00',
-        isAvailable: true
-    },
-    {
-        createdAt: '2024-07-05T09:20:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-05T12:50:01.096+00:00',
-        isAvailable: true
-    },
-    {
-        createdAt: '2024-07-05T16:14:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-05T20:14:01.096+00:00',
-        isAvailable: true
-    },
-    {   // July 6
-        createdAt: '2024-07-06T03:01:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-06T03:02:01.096+00:00',
-        isAvailable: true
-    },
-    {
-        createdAt: '2024-07-06T06:09:01.096+00:00',
-        isAvailable: false
-    },
-    {
-        createdAt: '2024-07-06T09:07:01.096+00:00',
-        isAvailable: true
-    },
-]
-*/
-
-
-function toTimezone(history, hourDiff) {
-    history.createdAt = new Date(new Date(history.createdAt).getTime() + (1000 * 60 * 60 * hourDiff));
-    return history;
+    if (typeof createdAt !== 'string' || !timestamp.test(createdAt)) {
+        throw new Error(`Expected ISO createdAt with Z or an offset in record ${index + 1}`);
+    }
+    const date = new Date(createdAt);
+    const day = createdAt.slice(0, 10);
+    if (Number.isNaN(date.getTime()) || !new Date(day).toISOString().startsWith(day)) {
+        throw new Error(`Invalid date in record ${index + 1}`);
+    }
+    return {createdAt: date, isAvailable};
 }
-
 
 async function start() {
-    await connectMongo()
-
-    let counter = 0;
-    for (el of toSend) {
-        await History.create(toTimezone(el, -3));
-        console.log('Success for ' + el.createdAt);
-        ++counter;
+    try {
+        writeFileSync(lock, '', {flag: 'wx', mode: 0o600});
+    } catch {
+        throw new Error('Cannot create send-data-to-db.json.lock. Check for a running or interrupted import.');
     }
 
-    console.log(`Done for [${counter}/${toSend.length}]`);
+    let pending = false;
+    try {
+        const original = readFileSync(file, 'utf8');
+        const batch = JSON.parse(original);
+        if (typeof batch?.applied !== 'boolean' || !Array.isArray(batch.records)) {
+            throw new Error('Expected a boolean applied flag and a records array.');
+        }
+        if (batch.applied) return console.log('Batch already applied.');
+        if (!batch.records.length) return console.log('No records to import.');
+
+        const records = batch.records.map(parseRecord);
+        try {
+            await connectMongo();
+        } catch {
+            throw new Error('Could not connect to MongoDB or initialize indexes.');
+        }
+
+        // Keep the lock until the insert and local acknowledgement have both succeeded.
+        pending = true;
+        await History.insertMany(records);
+        if (readFileSync(file, 'utf8') !== original) throw new Error('Batch changed during import.');
+        batch.applied = true;
+        writeFileSync(lock, JSON.stringify(batch, null, 4) + '\n');
+        renameSync(lock, file);
+        console.log(`Inserted ${records.length} records.`);
+    } catch (error) {
+        if (pending) throw new Error('Check MongoDB and the batch before removing send-data-to-db.json.lock.');
+        if (error instanceof SyntaxError) throw new Error('Invalid JSON in scripts/send-data-to-db.json.');
+        throw error;
+    } finally {
+        if (!pending) unlinkSync(lock);
+    }
 }
 
-start();
-
+start()
+    .finally(() => History.db.close())
+    .catch(error => {
+        console.error(error.message);
+        process.exitCode = 1;
+    });

@@ -1,4 +1,5 @@
 const fs = require('node:fs/promises');
+const {Buffer} = require('node:buffer');
 const sharp = require('sharp');
 sharp.cache({items: 0, memory: 0, files: 0});
 
@@ -8,11 +9,11 @@ const vegaSpecV5URL = 'file:///../resources/vega-spec-v5.json';
 
 const capitalize = (str) => str.charAt(0).toUpperCase() + str.slice(1);
 
-function createSpec(url, type) {
+function createSpec(values, type) {
     return {
         "$schema": vegaSpecV5URL,
         "data": {
-            url,
+            values,
         },
         "title": {
             "text": `Power Outages History (last ${type.toUpperCase()})`,
@@ -84,26 +85,19 @@ function createSpec(url, type) {
     }
 }
 
-async function createView(dataUrl, type) {
+async function createView(data, type) {
     const [vegaLite, vega] = await Promise.all([import('vega-lite'), import('vega')]);
-    const preSpec = createSpec(dataUrl, type);
+    const preSpec = createSpec(data, type);
     const spec = vegaLite.compile(preSpec).spec;
     return new vega.View(vega.parse(spec), {renderer: 'none'});
 }
 
 // Returns PNG graph path
-async function plot(dataPath, type) {
-    const view = await createView(filesystem.pathToUrl(dataPath), type);
+async function plot(dataPath, type, pathPng = filesystem.getGraphPath(type, 'png')) {
+    const data = JSON.parse(await fs.readFile(dataPath, 'utf8'));
+    const view = await createView(data, type);
     const image = await view.toSVG();
-    const pathSvg = filesystem.getGraphPath(type, 'svg');
-    await fs.writeFile(pathSvg, image);
-
-    const sh = await sharp(pathSvg, {density: history.PLOTTER_DENSITY});
-    const pngBuffer = await sh.png().toBuffer();
-
-    const pathPng = filesystem.getGraphPath(type, 'png');
-    await fs.writeFile(pathPng, pngBuffer);
-    await fs.rm(pathSvg);
+    await sharp(Buffer.from(image), {density: history.PLOTTER_DENSITY}).png().toFile(pathPng);
 
     return pathPng;
 }
