@@ -71,3 +71,5 @@ typings/
 
 # Local artifacts
 LOCAL_ARTIFACTS/
+/scripts/send-data-to-db.json
+/scripts/send-data-to-db.json.lock
